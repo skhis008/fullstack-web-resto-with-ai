@@ -1,0 +1,24 @@
+# Environment & Database
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+
+# Go Backend
+backend/server
+backend/tmp/
+*.exe
+
+# Nuxt / Bun Frontend
+frontend/.nuxt
+frontend/.output
+frontend/.nitro
+frontend/.cache
+frontend/dist
+frontend/node_modules
+
+# OS & Editor
+.DS_Store
+*.log
