@@ -1,0 +1,26 @@
+{
+  "services": {
+    "backend": {
+      "root": "backend",
+      "runtime": "go"
+    },
+    "frontend": {
+      "root": "frontend",
+      "framework": "nuxtjs"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    }
+  ]
+}
