@@ -3,7 +3,7 @@
     "backend": {
       "root": "backend",
       "runtime": "go",
-      "entrypoint": "api/index.go"
+      "entrypoint": "main.go"
     },
     "frontend": {
       "root": "frontend",

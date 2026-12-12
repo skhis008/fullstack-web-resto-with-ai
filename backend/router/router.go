@@ -17,6 +17,19 @@ import (
 func SetupRouter(db *gorm.DB) *gin.Engine {
 	r := gin.Default()
 
+	r.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api") {
+			c.Request.URL.Path = strings.TrimPrefix(c.Request.URL.Path, "/api")
+			if c.Request.URL.Path == "" {
+				c.Request.URL.Path = "/"
+			}
+			r.HandleContext(c)
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
+
 	allowedOrigins := []string{"http://localhost:5173", "http://localhost:3000"}
 	if frontendURL := os.Getenv("FRONTEND_URL"); frontendURL != "" {
 		allowedOrigins = append(allowedOrigins, frontendURL)
@@ -34,9 +47,9 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 			}
 			return false
 		},
-		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTION"},
-		AllowHeaders: []string{"Origin", "Content-type", "Authorization"},
-		ExposeHeaders: []string{"Content-Length"},
+		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
+		ExposeHeaders:    []string{"Content-Length"},
 		AllowCredentials: true,
 	}))
 
