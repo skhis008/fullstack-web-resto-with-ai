@@ -6,17 +6,20 @@ import (
 
 	"backend-gin/models"
 
-	"gorm.io/driver/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
 func ConnectDB() *gorm.DB {
-	dbPath := os.Getenv("DB_PATH")
-	if dbPath == "" {
-		dbPath = "resto.db"
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("DATABASE_URL belum diatur di environment")
 	}
 
-	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	db, err := gorm.Open(postgres.New(postgres.Config{
+		DSN:                  dsn,
+		PreferSimpleProtocol: true,
+	}), &gorm.Config{})
 	if err != nil {
 		log.Fatal("gagal menghubungkan ke database: ", err)
 	}
@@ -36,6 +39,6 @@ func ConnectDB() *gorm.DB {
 		log.Println("peringatan: gagal mengisi tipe pesanan lama:", err)
 	}
 
-	log.Println("berhasil menghubungkan ke database:", dbPath)
+	log.Println("berhasil menghubungkan ke database PostgreSQL (Supabase)")
 	return db
 }
