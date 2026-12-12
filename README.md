@@ -1,6 +1,6 @@
 # SmartResto AI — Full-Stack Self-Order & Restaurant Management System
 
-A full-stack restaurant self-ordering and kitchen/cashier management web application powered by **Go (Gin)**, **Nuxt 4 (Vue 3 & Tailwind CSS v4)**, and **Google Gemini AI**. Customers can browse menus, receive personalized AI meal recommendations and real-time cart upsells, place table orders, and track order progress live—while staff manage menus, tables, kitchen workflows, and payments from a dedicated dashboard.
+A full-stack restaurant self-ordering and kitchen/cashier management web application powered by **Go (Gin)**, **Nuxt 4 (Vue 3 & Tailwind CSS v4)**, and **Google Gemini AI**. Customers can browse menus, receive personalized AI meal recommendations and real-time cart upsells, place table orders, and track order progress live while staff manage menus, tables, kitchen workflows, and payments from a dedicated dashboard.
 
 ---
 
