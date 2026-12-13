@@ -143,7 +143,6 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 
 	r.GET("/menu", controllers.GetMenu(db))
 	r.GET("/meja", controllers.GetMeja(db))
-	r.GET("/meja/:id/qr", controllers.GenerateQRMeja(db))
 	r.POST("/pesanan", controllers.BuatPesanan(db))
 	r.GET("/pesanan/:id/qr", controllers.GenerateQRPesanan(db))
 	r.GET("/pesanan/track/:kode", controllers.TrackPesanan(db))
@@ -158,16 +157,22 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 	protected := r.Group("/")
 	protected.Use(middleware.AuthMiddleware())
 	{
-		protected.POST("/auth/register", controllers.Register(db))
-		protected.POST("/menu", controllers.TambahMenu(db))
-		protected.PUT("/menu/:id", controllers.UbahMenu(db))
-		protected.DELETE("/menu/:id", controllers.HapusMenu(db))
-		protected.POST("/ai/deskripsi", controllers.GenerateDeskripsiAI())
-		protected.POST("/meja", controllers.TambahMeja(db))
-		protected.GET("/pesanan", controllers.GetPesanan(db))
-		protected.GET("/pesanan/:id", controllers.GetPesananByID(db))
-		protected.PATCH("/pesanan/:id/status", controllers.UpdateStatusPesanan(db))
-		protected.PATCH("/pesanan/:id/bayar", controllers.BayarPesanan(db))
+		protected.GET("/pesanan", middleware.RequireRole("admin", "kasir", "dapur"), controllers.GetPesanan(db))
+		protected.GET("/pesanan/:id", middleware.RequireRole("admin", "kasir", "dapur"), controllers.GetPesananByID(db))
+		protected.PATCH("/pesanan/:id/status", middleware.RequireRole("admin", "dapur"), controllers.UpdateStatusPesanan(db))
+		protected.PATCH("/pesanan/:id/bayar", middleware.RequireRole("admin", "kasir"), controllers.BayarPesanan(db))
+
+		adminOnly := protected.Group("/")
+		adminOnly.Use(middleware.RequireRole("admin"))
+		{
+			adminOnly.POST("/auth/register", controllers.Register(db))
+			adminOnly.POST("/menu", controllers.TambahMenu(db))
+			adminOnly.PUT("/menu/:id", controllers.UbahMenu(db))
+			adminOnly.DELETE("/menu/:id", controllers.HapusMenu(db))
+			adminOnly.POST("/ai/deskripsi", controllers.GenerateDeskripsiAI())
+			adminOnly.POST("/meja", controllers.TambahMeja(db))
+			adminOnly.GET("/meja/:id/qr", controllers.GenerateQRMeja(db))
+		}
 	}
 
 	return r

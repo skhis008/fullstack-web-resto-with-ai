@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"backend-gin/models"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -18,6 +20,14 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+func generateKodePesanan() string {
+	b := make([]byte, 3)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("ORD-%s-%06d", time.Now().Format("20060102"), time.Now().UnixNano()%1000000)
+	}
+	return fmt.Sprintf("ORD-%s-%s", time.Now().Format("20060102"), strings.ToUpper(hex.EncodeToString(b)))
+}
 
 // GetPesanan godoc
 // @Summary      Ambil semua daftar pesanan (untuk Dapur & Kasir)
@@ -232,7 +242,10 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 				})
 			}
 
+			kodeQr := generateKodePesanan()
+
 			pesananBaru = models.Pesanan{
+				KodePesanan:   kodeQr,
 				TipePesanan:   tipePesanan,
 				NamaPelanggan: namaPelanggan,
 				TotalHarga:    totalHarga,
@@ -247,12 +260,6 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 			if err := tx.Create(&pesananBaru).Error; err != nil {
 				return err
 			}
-
-			kodeQr := fmt.Sprintf("ORD-%s-%d", time.Now().Format("20060102"), pesananBaru.ID)
-			if err := tx.Model(&pesananBaru).Update("kode_pesanan", kodeQr).Error; err != nil {
-				return err
-			}
-			pesananBaru.KodePesanan = kodeQr
 
 			if tipePesanan == "dine_in" {
 				if err := tx.Model(&meja).Update("status", "terisi").Error; err != nil {
@@ -454,6 +461,7 @@ func BayarPesanan(db *gorm.DB) gin.HandlerFunc {
 // @Summary      Generate gambar QR Code untuk meja restoran
 // @Description  Menghasilkan gambar PNG QR Code berisi link pemesanan dengan parameter meja_id
 // @Tags         Meja
+// @Security     BearerAuth
 // @Produce      image/png
 // @Param        id   path      int  true  "ID Meja"
 // @Success      200  {file}    binary
@@ -569,7 +577,7 @@ func GenerateQRPesanan(db *gorm.DB) gin.HandlerFunc {
 // @Summary      Cek status pesanan berdasarkan kode pesanan (hasil scan QR)
 // @Tags         Pesanan
 // @Produce      json
-// @Param        kode  path      string  true  "Kode Pesanan (contoh: ORD-20261211-1)"
+// @Param        kode  path      string  true  "Kode Pesanan (contoh: ORD-20261213-A9F41C)"
 // @Success      200   {object}  map[string]interface{}
 // @Router       /pesanan/track/{kode} [get]
 func TrackPesanan(db *gorm.DB) gin.HandlerFunc {

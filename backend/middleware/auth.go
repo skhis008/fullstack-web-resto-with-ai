@@ -16,7 +16,7 @@ func AuthMiddleware() gin.HandlerFunc {
 		if jwtSecret == "" {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 				"success": false,
-				"pesan":   "Konfigurasi keamanan server belum diatur",
+				"pesan":   "Konfigurasi keamanan server belum lengkap",
 			})
 			return
 		}
@@ -49,9 +49,31 @@ func AuthMiddleware() gin.HandlerFunc {
 
 		if claims, ok := token.Claims.(jwt.MapClaims); ok {
 			c.Set("user_id", claims["user_id"])
-			c.Set("email", claims["email"])
+			c.Set("username", claims["username"])
+			if role, exists := claims["role"].(string); exists {
+				c.Set("role", strings.ToLower(strings.TrimSpace(role)))
+			}
 		}
 
+		c.Next()
+	}
+}
+
+func RequireRole(allowedRoles ...string) gin.HandlerFunc {
+	allowedMap := make(map[string]bool, len(allowedRoles))
+	for _, r := range allowedRoles {
+		allowedMap[strings.ToLower(strings.TrimSpace(r))] = true
+	}
+
+	return func(c *gin.Context) {
+		role := c.GetString("role")
+		if !allowedMap[role] {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"pesan":   "Akses ditolak: peran akun Anda tidak memiliki izin untuk tindakan ini",
+			})
+			return
+		}
 		c.Next()
 	}
 }
