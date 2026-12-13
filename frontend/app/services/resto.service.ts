@@ -2,17 +2,17 @@ import { useApi } from '~/composables/useApi'
 import type { Menu, Meja, Pesanan, ResponAi, UpsellResponse, User } from '~/types/resto'
 
 export const useRestoService = () => {
-  const { apiFetch } = useApi()
+  const { apiFetch, apiFetchBlobUrl } = useApi()
 
   return {
     // Auth
     login: (body: { username: string; password: string }) =>
-      apiFetch<{ pesan: string; token: string; user: User }>('/auth/login', {
+      apiFetch<{ success?: boolean; pesan: string; token: string; user: User }>('/auth/login', {
         method: 'POST',
         body,
       }),
     register: (body: { nama: string; username: string; password: string; role?: string }) =>
-      apiFetch<{ pesan: string; data: User }>('/auth/register', {
+      apiFetch<{ success?: boolean; pesan: string; data: User }>('/auth/register', {
         method: 'POST',
         body,
       }),
@@ -36,12 +36,12 @@ export const useRestoService = () => {
       nama_pelanggan: string
       items: { menu_id: number; jumlah: number }[]
     }) =>
-      apiFetch<{ pesan: string; data: Pesanan }>('/pesanan', {
+      apiFetch<{ success?: boolean; pesan: string; data: Pesanan }>('/pesanan', {
         method: 'POST',
         body: payload,
       }),
     trackPesanan: (kode: string) =>
-      apiFetch<{ succes?: boolean; success?: boolean; data: Pesanan }>(`/pesanan/track/${encodeURIComponent(kode)}`),
+      apiFetch<{ success?: boolean; data: Pesanan }>(`/pesanan/track/${encodeURIComponent(kode)}`),
 
     // AI (public)
     rekomendasiAI: (preferensi: string) =>
@@ -55,7 +55,7 @@ export const useRestoService = () => {
         body: { menu_ids },
       }),
 
-    // Protected
+    // Protected (Admin, Kasir, Dapur)
     getPesanan: (params: { status_pesanan?: string; status_bayar?: string } = {}) => {
       const q = new URLSearchParams()
       if (params.status_pesanan) q.set('status_pesanan', params.status_pesanan)
@@ -65,26 +65,28 @@ export const useRestoService = () => {
     },
     getPesananById: (id: number) => apiFetch<{ success?: boolean; data: Pesanan }>(`/pesanan/${id}`),
     updateStatusPesanan: (id: number, status_pesanan: string) =>
-      apiFetch<{ pesan: string; data: Pesanan }>(`/pesanan/${id}/status`, {
+      apiFetch<{ success?: boolean; pesan: string; data: Pesanan }>(`/pesanan/${id}/status`, {
         method: 'PATCH',
         body: { status_pesanan },
       }),
     bayarPesanan: (id: number) =>
-      apiFetch<{ pesan: string; data: Pesanan }>(`/pesanan/${id}/bayar`, {
+      apiFetch<{ success?: boolean; pesan: string; data: Pesanan }>(`/pesanan/${id}/bayar`, {
         method: 'PATCH',
       }),
 
+    // Admin Only
     tambahMenu: (body: { nama: string; kategori: string; harga: number; tersedia?: boolean }) =>
-      apiFetch<{ pesan: string; data: Menu }>('/menu', { method: 'POST', body }),
+      apiFetch<{ success?: boolean; pesan: string; data: Menu }>('/menu', { method: 'POST', body }),
     ubahMenu: (id: number, body: { nama: string; kategori: string; harga: number; tersedia: boolean }) =>
-      apiFetch<{ pesan: string; data: Menu }>(`/menu/${id}`, { method: 'PUT', body }),
-    hapusMenu: (id: number) => apiFetch<{ pesan: string }>(`/menu/${id}`, { method: 'DELETE' }),
+      apiFetch<{ success?: boolean; pesan: string; data: Menu }>(`/menu/${id}`, { method: 'PUT', body }),
+    hapusMenu: (id: number) => apiFetch<{ success?: boolean; pesan: string }>(`/menu/${id}`, { method: 'DELETE' }),
 
     tambahMeja: (nomor_meja: string) =>
-      apiFetch<{ pesan: string; data: Meja }>('/meja', {
+      apiFetch<{ success?: boolean; pesan: string; data: Meja }>('/meja', {
         method: 'POST',
         body: { nomor_meja },
       }),
+    getQrMejaUrl: (id: number) => apiFetchBlobUrl(`/meja/${id}/qr`),
 
     generateDeskripsiAI: (body: { nama: string; kategori: string; harga: number }) =>
       apiFetch<{ success?: boolean; data: { deskripsi_menarik: string; tag_rasa: string[] } }>('/ai/deskripsi', {

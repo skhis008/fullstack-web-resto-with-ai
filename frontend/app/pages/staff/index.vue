@@ -8,7 +8,9 @@ const router = useRouter()
 const resto = useRestoService()
 const { user, hydrate, logout } = useAuth()
 
-const tab = ref<'pesanan' | 'menu' | 'meja'>('pesanan')
+const isAdmin = computed(() => user.value?.role === 'admin')
+
+const tab = ref<'pesanan' | 'menu' | 'meja' | 'staf'>('pesanan')
 const loading = ref(false)
 const notice = ref('')
 const noticeErr = ref('')
@@ -25,12 +27,25 @@ const menuLoading = ref(false)
 const editingMenuId = ref<number | null>(null)
 const aiLoading = ref(false)
 
-// Meja
+// Meja & Modal QR
 const mejaList = ref<any[]>([])
 const nomorMejaBaru = ref('')
 const mejaLoading = ref(false)
+const qrModal = reactive({
+  open: false,
+  nomorMeja: '',
+  blobUrl: '',
+  loading: false,
+})
 
-const apiBase = useRuntimeConfig().public.apiBase
+// Staf (Admin Only)
+const stafForm = reactive({
+  nama: '',
+  username: '',
+  password: '',
+  role: 'kasir',
+})
+const stafLoading = ref(false)
 
 onMounted(async () => {
   hydrate()
@@ -41,6 +56,12 @@ onMounted(async () => {
   await refreshAll()
 })
 
+onBeforeUnmount(() => {
+  if (qrModal.blobUrl) URL.revokeObjectURL(qrModal.blobUrl)
+})
+
+const getErrMsg = (e: any, fallback: string) => e?.message || e?.data?.pesan || e?.data?.message || fallback
+
 const refreshAll = async () => {
   loading.value = true
   noticeErr.value = ''
@@ -48,16 +69,21 @@ const refreshAll = async () => {
     await Promise.all([loadPesanan(), loadMenu(), loadMeja()])
   } catch (e: any) {
     if (e?.status === 401 || e?.statusCode === 401) {
-      logout(); router.push('/login'); return
+      logout()
+      router.push('/login')
+      return
     }
-    noticeErr.value = e?.data?.pesan || 'Gagal memuat data. Pastikan Anda sudah login.'
+    noticeErr.value = getErrMsg(e, 'Gagal memuat data. Pastikan Anda sudah login.')
   } finally {
     loading.value = false
   }
 }
 
 const loadPesanan = async () => {
-  const res = await resto.getPesanan({ status_pesanan: filterStatus.value || undefined, status_bayar: filterBayar.value || undefined })
+  const res = await resto.getPesanan({
+    status_pesanan: filterStatus.value || undefined,
+    status_bayar: filterBayar.value || undefined,
+  })
   pesanan.value = res.data || []
 }
 const loadMenu = async () => {
@@ -73,51 +99,69 @@ const formatRp = (n: number) =>
   new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n || 0)
 
 const formatTime = (iso: string) => {
-  try { return new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) } catch { return iso }
+  try {
+    return new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })
+  } catch {
+    return iso
+  }
 }
 
-const lokasiPesanan = (p: Pesanan) => p.tipe_pesanan === 'takeaway' ? 'Takeaway' : `Meja ${p.meja?.nomor_meja || p.meja_id}`
+const lokasiPesanan = (p: Pesanan) =>
+  p.tipe_pesanan === 'takeaway' ? 'Takeaway' : `Meja ${p.meja?.nomor_meja || p.meja_id}`
 
 const setStatus = async (p: Pesanan, status: string) => {
-  notice.value = ''; noticeErr.value = ''
+  notice.value = ''
+  noticeErr.value = ''
   try {
     await resto.updateStatusPesanan(p.id, status)
     notice.value = `Status pesanan ${p.kode_pesanan} diperbarui.`
     await loadPesanan()
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal memperbarui status.'
+    noticeErr.value = getErrMsg(e, 'Gagal memperbarui status.')
   }
 }
 
 const bayar = async (p: Pesanan) => {
-  notice.value = ''; noticeErr.value = ''
+  notice.value = ''
+  noticeErr.value = ''
   try {
     await resto.bayarPesanan(p.id)
     notice.value = `Pesanan ${p.kode_pesanan} ditandai lunas.`
     await Promise.all([loadPesanan(), loadMeja()])
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal memproses pembayaran.'
+    noticeErr.value = getErrMsg(e, 'Gagal memproses pembayaran.')
   }
 }
 
 const resetMenuForm = () => {
-  menuForm.nama = ''; menuForm.kategori = ''; menuForm.harga = 0; menuForm.tersedia = true; editingMenuId.value = null
+  menuForm.nama = ''
+  menuForm.kategori = ''
+  menuForm.harga = 0
+  menuForm.tersedia = true
+  editingMenuId.value = null
 }
 
 const submitMenu = async () => {
-  menuLoading.value = true; notice.value = ''; noticeErr.value = ''
+  menuLoading.value = true
+  notice.value = ''
+  noticeErr.value = ''
   try {
     if (editingMenuId.value) {
       await resto.ubahMenu(editingMenuId.value, { ...menuForm })
       notice.value = 'Menu berhasil diperbarui.'
     } else {
-      await resto.tambahMenu({ nama: menuForm.nama, kategori: menuForm.kategori, harga: Number(menuForm.harga), tersedia: menuForm.tersedia })
+      await resto.tambahMenu({
+        nama: menuForm.nama,
+        kategori: menuForm.kategori,
+        harga: Number(menuForm.harga),
+        tersedia: menuForm.tersedia,
+      })
       notice.value = 'Menu berhasil ditambahkan.'
     }
     resetMenuForm()
     await loadMenu()
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal menyimpan menu.'
+    noticeErr.value = getErrMsg(e, 'Gagal menyimpan menu.')
   } finally {
     menuLoading.value = false
   }
@@ -134,13 +178,14 @@ const editMenu = (m: any) => {
 
 const hapusMenu = async (m: any) => {
   if (!confirm(`Hapus menu "${m.nama}"?`)) return
-  notice.value = ''; noticeErr.value = ''
+  notice.value = ''
+  noticeErr.value = ''
   try {
     await resto.hapusMenu(m.id)
     notice.value = 'Menu dihapus.'
     await loadMenu()
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal menghapus menu.'
+    noticeErr.value = getErrMsg(e, 'Gagal menghapus menu.')
   }
 }
 
@@ -149,12 +194,17 @@ const generateDeskripsi = async () => {
     noticeErr.value = 'Isi nama, kategori, dan harga dulu untuk generate deskripsi.'
     return
   }
-  aiLoading.value = true; noticeErr.value = ''
+  aiLoading.value = true
+  noticeErr.value = ''
   try {
-    const res = await resto.generateDeskripsiAI({ nama: menuForm.nama, kategori: menuForm.kategori, harga: Number(menuForm.harga) })
+    const res = await resto.generateDeskripsiAI({
+      nama: menuForm.nama,
+      kategori: menuForm.kategori,
+      harga: Number(menuForm.harga),
+    })
     notice.value = `Saran AI: ${res.data.deskripsi_menarik} (Tag: ${(res.data.tag_rasa || []).join(', ')})`
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal generate deskripsi AI.'
+    noticeErr.value = getErrMsg(e, 'Gagal generate deskripsi AI.')
   } finally {
     aiLoading.value = false
   }
@@ -162,20 +212,79 @@ const generateDeskripsi = async () => {
 
 const tambahMeja = async () => {
   if (!nomorMejaBaru.value.trim()) return
-  mejaLoading.value = true; notice.value = ''; noticeErr.value = ''
+  mejaLoading.value = true
+  notice.value = ''
+  noticeErr.value = ''
   try {
     await resto.tambahMeja(nomorMejaBaru.value.trim())
     notice.value = 'Meja berhasil ditambahkan.'
     nomorMejaBaru.value = ''
     await loadMeja()
   } catch (e: any) {
-    noticeErr.value = e?.data?.pesan || 'Gagal menambah meja.'
+    noticeErr.value = getErrMsg(e, 'Gagal menambah meja.')
   } finally {
     mejaLoading.value = false
   }
 }
 
-const doLogout = () => { logout(); router.push('/login') }
+const lihatQrMeja = async (m: any) => {
+  noticeErr.value = ''
+  if (qrModal.blobUrl) {
+    URL.revokeObjectURL(qrModal.blobUrl)
+    qrModal.blobUrl = ''
+  }
+  qrModal.nomorMeja = m.nomor_meja
+  qrModal.open = true
+  qrModal.loading = true
+  try {
+    qrModal.blobUrl = await resto.getQrMejaUrl(m.id)
+  } catch (e: any) {
+    qrModal.open = false
+    noticeErr.value = getErrMsg(e, 'Gagal memuat QR code meja.')
+  } finally {
+    qrModal.loading = false
+  }
+}
+
+const tutupQrModal = () => {
+  qrModal.open = false
+  if (qrModal.blobUrl) {
+    URL.revokeObjectURL(qrModal.blobUrl)
+    qrModal.blobUrl = ''
+  }
+}
+
+const submitStaf = async () => {
+  notice.value = ''
+  noticeErr.value = ''
+  if (stafForm.password.length < 8) {
+    noticeErr.value = 'Password staf minimal 8 karakter.'
+    return
+  }
+  stafLoading.value = true
+  try {
+    await resto.register({
+      nama: stafForm.nama.trim(),
+      username: stafForm.username.trim(),
+      password: stafForm.password,
+      role: stafForm.role,
+    })
+    notice.value = `Akun ${stafForm.role} (${stafForm.username}) berhasil dibuat.`
+    stafForm.nama = ''
+    stafForm.username = ''
+    stafForm.password = ''
+    stafForm.role = 'kasir'
+  } catch (e: any) {
+    noticeErr.value = getErrMsg(e, 'Gagal membuat akun staf.')
+  } finally {
+    stafLoading.value = false
+  }
+}
+
+const doLogout = () => {
+  logout()
+  router.push('/login')
+}
 
 const statusBadge = (s: string) => {
   if (s === 'pending') return 'bg-amber-50 text-amber-700 border-amber-100'
@@ -183,7 +292,8 @@ const statusBadge = (s: string) => {
   if (s === 'selesai') return 'bg-primary-soft text-primary border-primary-line'
   return 'bg-[#f3f4f6] text-muted border-line'
 }
-const bayarBadge = (s: string) => s === 'lunas' ? 'bg-primary-soft text-primary border-primary-line' : 'bg-rose-50 text-rose-700 border-rose-100'
+const bayarBadge = (s: string) =>
+  s === 'lunas' ? 'bg-primary-soft text-primary border-primary-line' : 'bg-rose-50 text-rose-700 border-rose-100'
 
 const ringkasan = computed(() => {
   const aktif = pesanan.value.filter(p => p.status_pesanan !== 'selesai').length
@@ -222,7 +332,7 @@ const ringkasan = computed(() => {
             </div>
           </div>
           <NuxtLink
-            v-if="user?.role === 'admin'"
+            v-if="isAdmin"
             to="/kasir"
             class="hidden md:inline-flex items-center gap-2 px-4 py-2.5 text-[13px] font-medium text-primary bg-primary-soft border border-primary-line rounded-sm hover:bg-primary/10 transition-colors"
           >
@@ -273,13 +383,16 @@ const ringkasan = computed(() => {
               Pesanan
               <span class="ml-2 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px]" :class="tab === 'pesanan' ? 'bg-primary-soft text-primary' : 'bg-bg-alt text-muted'">{{ pesanan.length }}</span>
             </button>
-            <button @click="tab = 'menu'" :class="['px-4 py-4 text-[14px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap', tab === 'menu' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink']">
+            <button v-if="isAdmin" @click="tab = 'menu'" :class="['px-4 py-4 text-[14px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap', tab === 'menu' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink']">
               Menu
               <span class="ml-2 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px]" :class="tab === 'menu' ? 'bg-primary-soft text-primary' : 'bg-bg-alt text-muted'">{{ menus.length }}</span>
             </button>
-            <button @click="tab = 'meja'" :class="['px-4 py-4 text-[14px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap', tab === 'meja' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink']">
+            <button v-if="isAdmin" @click="tab = 'meja'" :class="['px-4 py-4 text-[14px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap', tab === 'meja' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink']">
               Meja
               <span class="ml-2 inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px]" :class="tab === 'meja' ? 'bg-primary-soft text-primary' : 'bg-bg-alt text-muted'">{{ mejaList.length }}</span>
+            </button>
+            <button v-if="isAdmin" @click="tab = 'staf'" :class="['px-4 py-4 text-[14px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap', tab === 'staf' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink']">
+              Staf
             </button>
           </div>
         </div>
@@ -332,7 +445,7 @@ const ringkasan = computed(() => {
                   </div>
                   <div class="lg:text-right shrink-0">
                     <p class="text-[12px] text-muted mb-1">Total pembayaran</p>
-                    <p class="text-[20px] font-display font-semibold tracking-tight text-ink">{{ formatRp(p.total_harga) }}</p>
+                    <p class="text-[20px] font-display font-semibold tracking-tight text-ink">{{ (p as any).total_harga_rupiah || formatRp(p.total_harga) }}</p>
                   </div>
                 </div>
 
@@ -340,7 +453,7 @@ const ringkasan = computed(() => {
                   <ul class="space-y-2">
                     <li v-for="it in (p.items || [])" :key="it.id" class="flex justify-between gap-4 text-[13px]">
                       <span class="text-muted"><span class="text-ink font-semibold mr-1.5">{{ it.jumlah }}×</span>{{ it.menu?.nama || 'Menu #'+it.menu_id }}</span>
-                      <span class="text-ink tabular-nums">{{ formatRp(it.subtotal) }}</span>
+                      <span class="text-ink tabular-nums">{{ (it as any).subtotal_rupiah || formatRp(it.subtotal) }}</span>
                     </li>
                   </ul>
                 </div>
@@ -353,15 +466,15 @@ const ringkasan = computed(() => {
                     class="px-3.5 py-2 text-[12px] font-semibold rounded-lg border border-primary-line bg-primary-soft text-primary hover:bg-primary-line/40 disabled:opacity-40 disabled:pointer-events-none transition-colors">Tandai selesai</button>
                   <div class="flex-1"></div>
                   <NuxtLink :to="`/track/${p.kode_pesanan}`" class="px-3 py-2 text-[12px] font-medium text-muted hover:text-ink transition-colors">Lihat tracking</NuxtLink>
-                  <button v-if="p.status_bayar !== 'lunas'" @click="bayar(p)"
+                  <button v-if="isAdmin && p.status_bayar !== 'lunas'" @click="bayar(p)"
                     class="px-4 py-2 text-[12px] font-semibold rounded-lg bg-ink text-white hover:bg-[#1f2937] transition-colors">Tandai lunas</button>
                 </div>
               </article>
             </div>
           </section>
 
-          <!-- MENU -->
-          <section v-if="tab === 'menu'" class="grid grid-cols-1 xl:grid-cols-[400px_1fr] gap-6 items-start">
+          <!-- MENU (ADMIN ONLY) -->
+          <section v-if="isAdmin && tab === 'menu'" class="grid grid-cols-1 xl:grid-cols-[400px_1fr] gap-6 items-start">
             <div class="bg-bg/50 border border-line rounded-md p-6">
               <div class="mb-5">
                 <p class="text-[11px] font-semibold tracking-[0.12em] uppercase text-primary mb-2">Kelola menu</p>
@@ -429,7 +542,7 @@ const ringkasan = computed(() => {
                       <p class="text-[12px] text-muted">
                         <span class="capitalize">{{ m.kategori }}</span>
                         <span class="mx-1.5 text-line-strong">·</span>
-                        <span class="font-medium text-ink-soft">{{ formatRp(m.harga) }}</span>
+                        <span class="font-medium text-ink-soft">{{ m.harga_rupiah || formatRp(m.harga) }}</span>
                       </p>
                     </div>
                   </div>
@@ -442,8 +555,8 @@ const ringkasan = computed(() => {
             </div>
           </section>
 
-          <!-- MEJA -->
-          <section v-if="tab === 'meja'" class="grid grid-cols-1 xl:grid-cols-[400px_1fr] gap-6 items-start">
+          <!-- MEJA (ADMIN ONLY) -->
+          <section v-if="isAdmin && tab === 'meja'" class="grid grid-cols-1 xl:grid-cols-[400px_1fr] gap-6 items-start">
             <div class="bg-bg/50 border border-line rounded-md p-6">
               <div class="mb-5">
                 <p class="text-[11px] font-semibold tracking-[0.12em] uppercase text-primary mb-2">Kelola meja</p>
@@ -483,16 +596,78 @@ const ringkasan = computed(() => {
                   </div>
                   <p class="text-[11px] font-medium uppercase tracking-wider text-muted mb-1">Meja</p>
                   <p class="text-2xl font-display font-semibold tracking-tight text-ink mb-4">{{ m.nomor_meja }}</p>
-                  <a :href="`${apiBase}/meja/${m.id}/qr`" target="_blank" class="inline-flex items-center gap-1.5 text-[12px] font-medium text-primary hover:text-primary-hover">
+                  <button type="button" @click="lihatQrMeja(m)" class="inline-flex items-center gap-1.5 text-[12px] font-medium text-primary hover:text-primary-hover">
                     Lihat QR meja
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" class="stroke-current" stroke-width="1.8" stroke-linecap="round"><path d="M7 17 17 7M7 7h10v10"/></svg>
-                  </a>
+                  </button>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <!-- STAF (ADMIN ONLY) -->
+          <section v-if="isAdmin && tab === 'staf'" class="max-w-lg">
+            <div class="bg-bg/50 border border-line rounded-md p-6">
+              <div class="mb-5">
+                <p class="text-[11px] font-semibold tracking-[0.12em] uppercase text-primary mb-2">Manajemen akses</p>
+                <h2 class="text-[20px] font-bold tracking-tight text-ink">Daftarkan akun staf baru</h2>
+                <p class="text-[13px] text-muted mt-1.5">Buat akun baru untuk tim kasir, dapur, atau admin tambahan.</p>
+              </div>
+
+              <form @submit.prevent="submitStaf" class="space-y-4">
+                <div>
+                  <label class="block text-[13px] font-medium text-ink mb-2">Nama lengkap</label>
+                  <input v-model="stafForm.nama" required minlength="2" type="text" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8" placeholder="Nama staf" />
+                </div>
+                <div>
+                  <label class="block text-[13px] font-medium text-ink mb-2">Username</label>
+                  <input v-model="stafForm.username" required minlength="3" type="text" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8" placeholder="username_staf" />
+                </div>
+                <div>
+                  <label class="block text-[13px] font-medium text-ink mb-2">Password (minimal 8 karakter)</label>
+                  <input v-model="stafForm.password" required minlength="8" type="password" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8" placeholder="Minimal 8 karakter" />
+                </div>
+                <div>
+                  <label class="block text-[13px] font-medium text-ink mb-2">Peran</label>
+                  <select v-model="stafForm.role" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8">
+                    <option value="kasir">Kasir</option>
+                    <option value="dapur">Dapur</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+                <button type="submit" :disabled="stafLoading" class="px-5 py-3 bg-primary hover:bg-primary-hover disabled:bg-[#e5e7eb] disabled:text-[#9ca3af] text-white text-[13px] font-semibold rounded-sm transition-colors">
+                  {{ stafLoading ? 'Mendaftarkan...' : 'Buat akun staf' }}
+                </button>
+              </form>
             </div>
           </section>
         </div>
       </div>
     </main>
+
+    <!-- MODAL QR MEJA -->
+    <div v-if="qrModal.open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" @click.self="tutupQrModal">
+      <div class="w-full max-w-sm rounded-md border border-line bg-surface p-6 text-center shadow-xl">
+        <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">QR Code Meja</p>
+        <h3 class="mt-1 font-display text-[24px] font-semibold text-ink">Meja {{ qrModal.nomorMeja }}</h3>
+        <div class="my-5 flex min-h-55 items-center justify-center rounded-sm border border-line bg-white p-4">
+          <p v-if="qrModal.loading" class="text-[13px] text-muted">Memuat QR code...</p>
+          <img v-else-if="qrModal.blobUrl" :src="qrModal.blobUrl" :alt="`QR Meja ${qrModal.nomorMeja}`" class="h-52 w-52 object-contain" />
+        </div>
+        <div class="flex items-center justify-center gap-3">
+          <a
+            v-if="qrModal.blobUrl"
+            :href="qrModal.blobUrl"
+            :download="`QR-Meja-${qrModal.nomorMeja}.png`"
+            class="rounded-sm bg-primary px-4 py-2.5 text-[12.5px] font-semibold text-white hover:bg-primary-hover"
+          >
+            Unduh PNG
+          </a>
+          <button type="button" @click="tutupQrModal" class="rounded-sm border border-line px-4 py-2.5 text-[12.5px] font-medium text-muted hover:text-ink">
+            Tutup
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

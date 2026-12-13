@@ -5,16 +5,12 @@ const router = useRouter()
 const resto = useRestoService()
 const { setAuth, hydrate, isLoggedIn, user } = useAuth()
 
-const mode = ref<'login' | 'register'>('login')
 const loading = ref(false)
 const errorMsg = ref('')
-const successMsg = ref('')
 
 const form = reactive({
-  nama: '',
   username: '',
   password: '',
-  role: 'kasir',
 })
 
 const tujuan = (role?: string) => (role === 'kasir' ? '/kasir' : '/staff')
@@ -26,26 +22,16 @@ onMounted(() => {
 
 const submit = async () => {
   errorMsg.value = ''
-  successMsg.value = ''
   loading.value = true
   try {
-    if (mode.value === 'login') {
-      const res = await resto.login({ username: form.username, password: form.password })
-      setAuth(res.token, res.user)
-      router.push(tujuan(res.user.role))
-    } else {
-      await resto.register({
-        nama: form.nama,
-        username: form.username,
-        password: form.password,
-        role: form.role,
-      })
-      successMsg.value = 'Akun berhasil dibuat. Silakan masuk.'
-      mode.value = 'login'
-      form.password = ''
-    }
+    const res = await resto.login({
+      username: form.username.trim(),
+      password: form.password,
+    })
+    setAuth(res.token, res.user)
+    router.push(tujuan(res.user.role))
   } catch (e: any) {
-    errorMsg.value = e?.data?.pesan || 'Terjadi kesalahan. Periksa data Anda.'
+    errorMsg.value = e?.message || e?.data?.pesan || 'Username atau password salah.'
   } finally {
     loading.value = false
   }
@@ -117,41 +103,15 @@ const submit = async () => {
               <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-warm">Akses staf</p>
             </div>
             <h1 class="font-display text-[34px] font-semibold leading-tight tracking-tight text-ink sm:text-[38px]">
-              {{ mode === 'login' ? 'Masuk ke dashboard' : 'Buat akun staf' }}
+              Masuk ke dashboard
             </h1>
             <p class="mt-2.5 text-[13.5px] leading-relaxed text-muted">
-              {{ mode === 'login' ? 'Kelola pesanan, menu, dan operasional restoran dari satu tempat.' : 'Daftarkan akun untuk mengakses dashboard operasional.' }}
+              Kelola pesanan, menu, dan operasional restoran dari satu tempat.
             </p>
           </div>
 
           <div class="rounded-md border border-line bg-surface p-6 sm:p-7">
-            <div class="mb-6 grid grid-cols-2 gap-1 rounded-sm border border-line bg-bg p-1">
-              <button
-                :class="['rounded-sm py-2.5 text-[12px] font-semibold uppercase tracking-[0.1em] transition-colors', mode === 'login' ? 'bg-surface text-ink' : 'text-muted hover:text-ink']"
-                @click="mode = 'login'; errorMsg = ''; successMsg = ''"
-              >
-                Masuk
-              </button>
-              <button
-                :class="['rounded-sm py-2.5 text-[12px] font-semibold uppercase tracking-[0.1em] transition-colors', mode === 'register' ? 'bg-surface text-ink' : 'text-muted hover:text-ink']"
-                @click="mode = 'register'; errorMsg = ''; successMsg = ''"
-              >
-                Daftar
-              </button>
-            </div>
-
             <form class="space-y-4" @submit.prevent="submit">
-              <div v-if="mode === 'register'">
-                <label class="mb-2 block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Nama lengkap</label>
-                <input
-                  v-model="form.nama"
-                  type="text"
-                  required
-                  class="w-full rounded-sm border border-line bg-bg px-4 py-3 text-[14px] text-ink transition placeholder:text-subtle focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/8"
-                  placeholder="Nama Anda"
-                />
-              </div>
-
               <div>
                 <label class="mb-2 block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Username</label>
                 <input
@@ -170,38 +130,27 @@ const submit = async () => {
                   v-model="form.password"
                   type="password"
                   required
-                  :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+                  autocomplete="current-password"
                   class="w-full rounded-sm border border-line bg-bg px-4 py-3 text-[14px] text-ink transition placeholder:text-subtle focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/8"
                   placeholder="Masukkan password"
                 />
               </div>
 
-              <div v-if="mode === 'register'">
-                <label class="mb-2 block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Peran</label>
-                <select
-                  v-model="form.role"
-                  class="w-full rounded-sm border border-line bg-bg px-4 py-3 text-[14px] text-ink transition focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/8"
-                >
-                  <option value="kasir">Kasir</option>
-                  <option value="dapur">Dapur</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </div>
-
               <p v-if="errorMsg" class="rounded-sm border border-danger/20 bg-danger-soft px-4 py-3 text-[12.5px] text-danger">{{ errorMsg }}</p>
-              <p v-if="successMsg" class="rounded-sm border border-primary-line bg-primary-soft px-4 py-3 text-[12.5px] text-primary">{{ successMsg }}</p>
 
               <button
                 type="submit"
                 :disabled="loading"
                 class="mt-1 w-full rounded-sm bg-primary py-3.5 text-[12px] font-semibold uppercase tracking-[0.14em] text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-line disabled:text-subtle"
               >
-                {{ loading ? 'Memproses' : (mode === 'login' ? 'Masuk ke dashboard' : 'Buat akun') }}
+                {{ loading ? 'Memproses...' : 'Masuk ke dashboard' }}
               </button>
             </form>
           </div>
 
-          <p class="mt-6 text-center text-[11.5px] text-muted">Halaman ini khusus untuk staf restoran.</p>
+          <p class="mt-6 text-center text-[11.5px] text-muted">
+            Halaman ini khusus untuk staf restoran. Hubungi Admin untuk pembuatan akun baru.
+          </p>
         </div>
       </section>
     </main>
