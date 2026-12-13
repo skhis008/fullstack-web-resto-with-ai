@@ -133,7 +133,7 @@ func saringKandidatMenu(daftar []models.Menu, preferensi string) []models.Menu {
 	return hasil
 }
 
-func rapikanHasilRekomendasi(hasil *responsRekomendasiAI, kandidat []models.Menu, preferensi string) *responsRekomendasiAI {
+func rapikanHasilRekomendasi(hasil *responsRekomendasiAI, kandidat []models.Menu) *responsRekomendasiAI {
 	if hasil == nil {
 		return nil
 	}
@@ -197,9 +197,10 @@ func rapikanHasilRekomendasi(hasil *responsRekomendasiAI, kandidat []models.Menu
 }
 
 func getGeminiClient(ctx context.Context) (*genai.Client, error) {
-	apiKey := os.Getenv("GEMINI_API_KEY")
+	apiKey := strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	apiKey = strings.Trim(apiKey, `"'`)
 	if apiKey == "" {
-		return nil, fmt.Errorf("GEMINI_API_KEY belum diatur di environment")
+		return nil, fmt.Errorf("GEMINI_API_KEY_MISSING: variabel GEMINI_API_KEY belum diatur di environment")
 	}
 	return genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:  apiKey,
@@ -216,7 +217,6 @@ func generateWithFallback(
 	modelsToTry := []string{
 		"gemini-2.5-flash",
 		"gemini-2.5-flash-lite",
-		"gemini-3-flash-preview",
 	}
 
 	var lastErr error
@@ -251,7 +251,7 @@ func generateWithFallback(
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(time.Duration(attempt) * 600 * time.Millisecond):
+			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
 			}
 		}
 	}
@@ -263,10 +263,26 @@ func handleAIError(ctx *gin.Context, konteks string, err error) {
 	log.Printf("[AI Error] %s: %v", konteks, err)
 
 	errMsg := err.Error()
+	if strings.Contains(errMsg, "GEMINI_API_KEY_MISSING") {
+		ctx.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"pesan":   "Konfigurasi GEMINI_API_KEY di server belum diatur.",
+		})
+		return
+	}
+
+	if strings.Contains(errMsg, "API_KEY_INVALID") || strings.Contains(errMsg, "API key not valid") {
+		ctx.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"pesan":   "GEMINI_API_KEY di server tidak valid atau sudah kedaluwarsa.",
+		})
+		return
+	}
+
 	if strings.Contains(errMsg, "503") || strings.Contains(errMsg, "UNAVAILABLE") || strings.Contains(errMsg, "429") || strings.Contains(errMsg, "RESOURCE_EXHAUSTED") {
 		ctx.JSON(http.StatusServiceUnavailable, gin.H{
 			"success": false,
-			"pesan":   "Asisten AI sedang sibuk, silakan coba beberapa detik lagi.",
+			"pesan":   "Asisten AI sedang sibuk atau kuota tercapai, silakan coba beberapa detik lagi.",
 		})
 		return
 	}
@@ -395,7 +411,7 @@ Daftar Menu Tersedia: %s`, preferensiBersih, string(menuJSON))
 			return
 		}
 
-		hasilFinal := rapikanHasilRekomendasi(&hasil, kandidatMenu, preferensiBersih)
+		hasilFinal := rapikanHasilRekomendasi(&hasil, kandidatMenu)
 
 		ctx.JSON(http.StatusOK, gin.H{
 			"success": true,
