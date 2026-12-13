@@ -30,7 +30,7 @@ const pesan = ref<ChatMessage[]>([
   {
     id: 1,
     role: 'ai',
-    text: 'Selamat datang di SmartResto. Ceritakan selera, suasana, atau budget Anda, dan saya bantu pilihkan menu yang paling pas.',
+    text: 'Selamat datang di SmartResto. Ceritakan selera, suasana, budget Anda, atau tanyakan seputar aplikasi ini.',
   },
 ])
 const input = ref('')
@@ -39,7 +39,7 @@ const bodyRef = ref<HTMLElement | null>(null)
 const ditambahkan = ref<Record<number, boolean>>({})
 let urut = 2
 
-const saran = ['Makanan pedas', 'Menu vegetarian', 'Minuman segar', 'Di bawah 50 ribu']
+const saran = ['Makanan pedas', 'Menu vegetarian', 'Minuman segar', 'Siapa pembuat web ini?']
 
 const formatRp = (n: number) =>
   new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n)
@@ -47,6 +47,17 @@ const formatRp = (n: number) =>
 const keBawah = async () => {
   await nextTick()
   if (bodyRef.value) bodyRef.value.scrollTop = bodyRef.value.scrollHeight
+}
+
+const adalahTanyaInfoWeb = (q: string): boolean => {
+  const lower = q.toLowerCase()
+  const kataKunci = [
+    'siapa', 'pembuat', 'buat', 'bikin', 'developer', 'author', 'profil',
+    'tech stack', 'teknologi', 'stack', 'framework', 'bahasa pemrograman',
+    'backend', 'frontend', 'database', 'arsitektur', 'fitur', 'tentang web',
+    'tentang aplikasi', 'smartresto', 'cara pesan', 'cara order', 'scan qr', 'tracking',
+  ]
+  return kataKunci.some((k) => lower.includes(k))
 }
 
 const rekomendasiLokal = (q: string): RekomendasiMenu[] => {
@@ -86,27 +97,41 @@ const kirim = async (teks?: string) => {
 
   try {
     const res = await restoService.rekomendasiAI(q)
-    const rekomendasi = saringRekomendasi(res.data.rekomendasi, q)
+    const rekomendasi = saringRekomendasi(res.data.rekomendasi ?? [], q)
+    const sapaan = res.data.sapaan_ai?.trim() ?? ''
+
     pesan.value.push({
       id: urut++,
       role: 'ai',
-      text: rekomendasi.length
-        ? res.data.sapaan_ai
-        : `Belum ada ${deteksiJenisMenu(q) === 'minuman' ? 'minuman' : 'makanan'} yang cocok dengan permintaan itu. Coba kata kunci lain.`,
+      text:
+        sapaan ||
+        (rekomendasi.length
+          ? 'Ini rekomendasi yang paling sesuai untuk Anda.'
+          : `Belum ada ${deteksiJenisMenu(q) === 'minuman' ? 'minuman' : 'makanan'} yang cocok dengan permintaan itu. Coba kata kunci lain.`),
       rekomendasi,
       total: rekomendasi.reduce((total, item) => total + item.harga, 0),
     })
   } catch {
-    const lokal = rekomendasiLokal(q)
-    pesan.value.push({
-      id: urut++,
-      role: 'ai',
-      text: lokal.length
-        ? 'Asisten sedang sibuk, jadi ini pilihan favorit kami yang mungkin cocok untuk Anda.'
-        : `Belum ada ${deteksiJenisMenu(q) === 'minuman' ? 'minuman' : 'makanan'} yang cocok dengan permintaan itu.`,
-      rekomendasi: lokal,
-      total: lokal.reduce((t, r) => t + r.harga, 0),
-    })
+    if (adalahTanyaInfoWeb(q)) {
+      pesan.value.push({
+        id: urut++,
+        role: 'ai',
+        text: 'Website SmartResto AI dibuat oleh Alif Fahri Octavianto (@skhis008) menggunakan Go (Gin), Nuxt 4 (Vue 3 & Tailwind CSS v4), PostgreSQL, dan Google Gemini AI.',
+        rekomendasi: [],
+        total: 0,
+      })
+    } else {
+      const lokal = rekomendasiLokal(q)
+      pesan.value.push({
+        id: urut++,
+        role: 'ai',
+        text: lokal.length
+          ? 'Asisten sedang sibuk, jadi ini pilihan favorit kami yang mungkin cocok untuk Anda.'
+          : `Belum ada ${deteksiJenisMenu(q) === 'minuman' ? 'minuman' : 'makanan'} yang cocok dengan permintaan itu.`,
+        rekomendasi: lokal,
+        total: lokal.reduce((t, r) => t + r.harga, 0),
+      })
+    }
   } finally {
     loading.value = false
     await keBawah()
@@ -178,7 +203,7 @@ watch(terbuka, (v) => {
               <p class="text-[14px] font-semibold leading-tight">Asisten SmartResto</p>
               <p class="mt-0.5 flex items-center gap-1.5 text-[11px] text-white/60">
                 <span class="h-1.5 w-1.5 rounded-full bg-gold"></span>
-                Siap membantu memilih menu
+                Siap membantu pilih menu & info web
               </p>
             </div>
           </div>
@@ -270,7 +295,7 @@ watch(terbuka, (v) => {
             <input
               v-model="input"
               type="text"
-              placeholder="Tulis preferensi Anda..."
+              placeholder="Tulis preferensi atau pertanyaan Anda..."
               class="min-w-0 flex-1 rounded-xl border border-line bg-bg px-3.5 py-2.5 text-[13px] text-ink placeholder:text-subtle focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 transition"
             />
             <button

@@ -23,9 +23,10 @@ const cariRekomendasi = async (qInput?: string) => {
 
   try {
     const res = await restoService.rekomendasiAI(q)
-    const rekomendasi = saringRekomendasi(res.data.rekomendasi, q)
+    const rekomendasi = saringRekomendasi(res.data.rekomendasi ?? [], q)
+    const sapaan = res.data.sapaan_ai?.trim() ?? ''
 
-    if (!rekomendasi.length) {
+    if (!rekomendasi.length && !sapaan) {
       const jenis = deteksiJenisMenu(q)
       errorMsg.value = `Belum ada ${jenis === 'minuman' ? 'minuman' : 'makanan'} yang cocok dengan permintaan Anda. Coba kata kunci lain.`
       return
@@ -33,6 +34,7 @@ const cariRekomendasi = async (qInput?: string) => {
 
     hasil.value = {
       ...res.data,
+      sapaan_ai: sapaan,
       rekomendasi,
       total_estimasi: rekomendasi.reduce((total, item) => total + item.harga, 0),
     }
@@ -60,7 +62,7 @@ const formatRp = (n: number) =>
             Ceritakan selera Anda.
           </h2>
           <p class="mt-2 max-w-xl text-[13.5px] leading-relaxed text-white/60">
-            Tulis makanan atau minuman yang Anda inginkan. Hasil rekomendasi akan mengikuti permintaan Anda.
+            Tulis makanan atau minuman yang Anda inginkan, atau tanyakan seputar aplikasi SmartResto AI.
           </p>
         </div>
         <p class="hidden text-right text-[11px] uppercase tracking-[0.16em] text-white/35 sm:block">Dipandu AI</p>
@@ -68,7 +70,7 @@ const formatRp = (n: number) =>
 
       <form class="mt-6 flex flex-col gap-2.5 sm:flex-row" @submit.prevent="cariRekomendasi()">
         <label class="relative flex-1">
-          <span class="sr-only">Preferensi menu</span>
+          <span class="sr-only">Preferensi menu atau pertanyaan</span>
           <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-subtle">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" class="stroke-current" stroke-width="1.7">
               <circle cx="11" cy="11" r="6.5" />
@@ -78,7 +80,7 @@ const formatRp = (n: number) =>
           <input
             v-model="preferensi"
             type="text"
-            placeholder="Mis. nasi goreng pedas, kopi dingin, atau di bawah 40 ribu"
+            placeholder="Mis. nasi goreng pedas, kopi dingin, atau siapa pembuat web ini"
             class="w-full rounded-sm border border-white/10 bg-surface py-3.5 pl-11 pr-4 text-[14px] text-ink placeholder:text-subtle focus:border-gold focus:outline-none focus:ring-4 focus:ring-gold/15"
           />
         </label>
@@ -87,7 +89,7 @@ const formatRp = (n: number) =>
           :disabled="loading || preferensi.trim().length < 3"
           class="shrink-0 rounded-sm bg-gold px-6 py-3.5 text-[13px] font-semibold uppercase tracking-[0.1em] text-ink transition-colors hover:bg-[#c19a65] disabled:cursor-not-allowed disabled:bg-white/15 disabled:text-white/40"
         >
-          {{ loading ? 'Mencari' : 'Cari menu' }}
+          {{ loading ? 'Mencari' : 'Tanya AI' }}
         </button>
       </form>
 
@@ -114,38 +116,40 @@ const formatRp = (n: number) =>
               <path d="m12 3 2.5 5 5.5.8-4 3.9.9 5.6-4.9-2.6L7.1 18.3 8 12.7 4 8.8 9.5 8 12 3Z" />
             </svg>
           </span>
-          <p class="text-[13.5px] leading-relaxed text-white/75">{{ hasil.sapaan_ai }}</p>
+          <p class="text-[13.5px] leading-relaxed text-white/85">{{ hasil.sapaan_ai }}</p>
         </div>
 
-        <div class="mt-5 grid gap-3 sm:grid-cols-2">
-          <article
-            v-for="rec in hasil.rekomendasi"
-            :key="rec.menu_id"
-            class="flex flex-col justify-between rounded-sm border border-white/10 bg-surface p-4 text-ink"
-          >
-            <div>
-              <div class="mb-2 flex items-center justify-between gap-3">
-                <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-warm">{{ rec.kategori || 'Rekomendasi' }}</span>
-                <span class="text-[12.5px] font-semibold text-ink">{{ formatRp(rec.harga) }}</span>
-              </div>
-              <p class="font-display text-[17px] font-semibold leading-snug text-ink">{{ rec.nama_menu }}</p>
-              <p class="mt-1.5 text-[12px] leading-relaxed text-muted">{{ rec.alasan_rekomendasi }}</p>
-            </div>
-            <button
-              class="mt-4 inline-flex items-center gap-1.5 self-start text-[11.5px] font-semibold uppercase tracking-[0.1em] text-warm transition-colors hover:text-ink"
-              @click="tambahItem({ id: rec.menu_id, nama: rec.nama_menu, harga: rec.harga, kategori: rec.kategori || 'Rekomendasi', deskripsi: rec.alasan_rekomendasi, tersedia: true })"
+        <template v-if="hasil.rekomendasi.length > 0">
+          <div class="mt-5 grid gap-3 sm:grid-cols-2">
+            <article
+              v-for="rec in hasil.rekomendasi"
+              :key="rec.menu_id"
+              class="flex flex-col justify-between rounded-sm border border-white/10 bg-surface p-4 text-ink"
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="stroke-current" stroke-width="2" stroke-linecap="round">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              Tambah
-            </button>
-          </article>
-        </div>
+              <div>
+                <div class="mb-2 flex items-center justify-between gap-3">
+                  <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-warm">{{ rec.kategori || 'Rekomendasi' }}</span>
+                  <span class="text-[12.5px] font-semibold text-ink">{{ formatRp(rec.harga) }}</span>
+                </div>
+                <p class="font-display text-[17px] font-semibold leading-snug text-ink">{{ rec.nama_menu }}</p>
+                <p class="mt-1.5 text-[12px] leading-relaxed text-muted">{{ rec.alasan_rekomendasi }}</p>
+              </div>
+              <button
+                class="mt-4 inline-flex items-center gap-1.5 self-start text-[11.5px] font-semibold uppercase tracking-[0.1em] text-warm transition-colors hover:text-ink"
+                @click="tambahItem({ id: rec.menu_id, nama: rec.nama_menu, harga: rec.harga, kategori: rec.kategori || 'Rekomendasi', deskripsi: rec.alasan_rekomendasi, tersedia: true })"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="stroke-current" stroke-width="2" stroke-linecap="round">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                Tambah
+              </button>
+            </article>
+          </div>
 
-        <p class="mt-4 text-[11.5px] uppercase tracking-[0.12em] text-white/35">
-          Estimasi total <span class="ml-1 text-[13px] font-semibold normal-case tracking-normal text-white">{{ formatRp(hasil.total_estimasi) }}</span>
-        </p>
+          <p class="mt-4 text-[11.5px] uppercase tracking-[0.12em] text-white/35">
+            Estimasi total <span class="ml-1 text-[13px] font-semibold normal-case tracking-normal text-white">{{ formatRp(hasil.total_estimasi) }}</span>
+          </p>
+        </template>
       </div>
     </div>
   </section>
