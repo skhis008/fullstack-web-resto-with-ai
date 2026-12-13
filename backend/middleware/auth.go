@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -10,43 +11,47 @@ import (
 )
 
 func AuthMiddleware() gin.HandlerFunc {
-	return func(ctx *gin.Context) {
-		authHeader := ctx.GetHeader("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-			ctx.JSON(http.StatusUnauthorized, gin.H{
-				"pesan": "Akses ditolak: token tidak ditemukan",
+	return func(c *gin.Context) {
+		jwtSecret := os.Getenv("JWT_SECRET")
+		if jwtSecret == "" {
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Konfigurasi keamanan server belum diatur",
 			})
-			ctx.Abort()
 			return
 		}
 
-		tokenString := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-		secret := os.Getenv("JWT_SECRET")
-		if secret == "" {
-			secret = "default_secret_key"
+		authHeader := c.GetHeader("Authorization")
+		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"pesan":   "Akses ditolak, token otorisasi tidak ditemukan",
+			})
+			return
 		}
 
-		token, err := jwt.Parse(tokenString, func(t *jwt.Token) (interface{}, error) {
-			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
+		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+
+		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+				return nil, fmt.Errorf("metode signing token tidak valid: %v", token.Header["alg"])
 			}
-			return []byte(secret), nil
+			return []byte(jwtSecret), nil
 		})
 
 		if err != nil || !token.Valid {
-			ctx.JSON(http.StatusUnauthorized, gin.H{
-				"pesan": "Token tidak valid atau kedaluwarsa: " + err.Error(),
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"pesan":   "Sesi tidak valid atau sudah kedaluwarsa, silakan login ulang",
 			})
-			ctx.Abort()
 			return
 		}
 
 		if claims, ok := token.Claims.(jwt.MapClaims); ok {
-			ctx.Set("user_id", claims["user_id"])
-			ctx.Set("username", claims["username"])
-			ctx.Set("role", claims["role"])
+			c.Set("user_id", claims["user_id"])
+			c.Set("email", claims["email"])
 		}
 
-		ctx.Next()
+		c.Next()
 	}
 }
