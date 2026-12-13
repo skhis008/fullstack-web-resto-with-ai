@@ -3,6 +3,7 @@ package controllers
 import (
 	"backend-gin/models"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -17,49 +18,87 @@ import (
 // Register godoc
 // @Summary      Daftarkan akun staf / admin baru
 // @Tags         Auth
+// @Security     BearerAuth
 // @Accept       json
 // @Produce      json
 // @Param        request  body      models.RegisterInput  true  "Data Akun Baru"
 // @Success      201      {object}  map[string]interface{}
 // @Router       /auth/register [post]
 func Register(db *gorm.DB) gin.HandlerFunc {
-	return  func(ctx *gin.Context) {
+	return func(ctx *gin.Context) {
 		var input models.RegisterInput
 		if err := ctx.ShouldBindJSON(&input); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "input tidak valid: " + err.Error()})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Data pendaftaran tidak lengkap atau format tidak valid",
+			})
 			return
+		}
+
+		username := strings.ToLower(strings.TrimSpace(input.Username))
+		nama := strings.TrimSpace(input.Nama)
+		if len(username) < 3 || len(nama) < 2 {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Nama minimal 2 karakter dan username minimal 3 karakter",
+			})
+			return
+		}
+
+		if len(input.Password) < 8 {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Password minimal 8 karakter",
+			})
+			return
+		}
+
+		role := strings.ToLower(strings.TrimSpace(input.Role))
+		switch role {
+		case "admin", "kasir":
+		default:
+			role = "kasir"
 		}
 
 		hashPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "gagal mengenkripsi password"})
+			log.Printf("[Auth Error] Register bcrypt: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memproses keamanan akun",
+			})
 			return
-		}
-
-		role := input.Role
-		if role == "" {
-			role = "kasir"
 		}
 
 		user := models.User{
-			Nama: strings.TrimSpace(input.Nama),
-			Username: strings.ToLower(strings.TrimSpace(input.Username)),
+			Nama:     nama,
+			Username: username,
 			Password: string(hashPassword),
-			Role: role,
+			Role:     role,
 		}
 
 		if err := db.Create(&user).Error; err != nil {
-			if strings.Contains(err.Error(), "UNIQUE") {
-				ctx.JSON(http.StatusConflict, gin.H{"pesan": "username sudah digunakan"})
+			errMsg := strings.ToLower(err.Error())
+			if strings.Contains(errMsg, "unique") || strings.Contains(errMsg, "duplicate key") || strings.Contains(errMsg, "23505") {
+				ctx.JSON(http.StatusConflict, gin.H{
+					"success": false,
+					"pesan":   "Username sudah digunakan",
+				})
 				return
 			}
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "gagal membuat akun"})
+			log.Printf("[DB Error] Register create user: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal membuat akun baru",
+			})
 			return
 		}
 
+		user.Password = ""
 		ctx.JSON(http.StatusCreated, gin.H{
-			"pesan": "Akun berhasi dibuat",
-			"data": user,
+			"success": true,
+			"pesan":   "Akun berhasil dibuat",
+			"data":    user,
 		})
 	}
 }
@@ -76,7 +115,20 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		var input models.LoginInput
 		if err := ctx.ShouldBindJSON(&input); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "Username sama password wajib di isi"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Username dan password wajib diisi",
+			})
+			return
+		}
+
+		secret := os.Getenv("JWT_SECRET")
+		if secret == "" {
+			log.Println("[Auth Error] Login: JWT_SECRET belum diatur di environment")
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Konfigurasi autentikasi server belum lengkap",
+			})
 			return
 		}
 
@@ -84,41 +136,54 @@ func Login(db *gorm.DB) gin.HandlerFunc {
 		username := strings.ToLower(strings.TrimSpace(input.Username))
 		if err := db.Where("username = ?", username).First(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				ctx.JSON(http.StatusUnauthorized, gin.H{"pesan": "Username atau Password salah"})
+				ctx.JSON(http.StatusUnauthorized, gin.H{
+					"success": false,
+					"pesan":   "Username atau password salah",
+				})
 				return
 			}
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Terjadi Kesalahan Server"})
+			log.Printf("[DB Error] Login query user: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Terjadi kesalahan pada server",
+			})
 			return
 		}
 
 		if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password)); err != nil {
-			ctx.JSON(http.StatusUnauthorized, gin.H{"pesan": "Username atau Password salah"})
+			ctx.JSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"pesan":   "Username atau password salah",
+			})
 			return
 		}
 
-		secret := os.Getenv("JWT_SECRET")
-		if secret == "" {
-			secret = "default_secret_key"
-		}
-
-		claims := jwt.MapClaims {
-			"user_id": user.ID,
+		now := time.Now()
+		claims := jwt.MapClaims{
+			"user_id":  user.ID,
 			"username": user.Username,
-			"role": user.Role,
-			"exp": time.Now().Add(24 * time.Hour).Unix(),
+			"role":     user.Role,
+			"iat":      now.Unix(),
+			"exp":      now.Add(24 * time.Hour).Unix(),
 		}
 
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 		tokenString, err := token.SignedString([]byte(secret))
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal membuat token" + err.Error()})
+			log.Printf("[Auth Error] Login sign token: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal membuat sesi login",
+			})
 			return
 		}
 
+		user.Password = ""
 		ctx.JSON(http.StatusOK, gin.H{
-			"pesan": "Login Berhasil",
-			"token": tokenString,
-			"user": user,
+			"success": true,
+			"pesan":   "Login berhasil",
+			"token":   tokenString,
+			"user":    user,
 		})
 	}
 }

@@ -4,20 +4,25 @@ import (
 	"backend-gin/models"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	qrcode "github.com/skip2/go-qrcode"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // GetPesanan godoc
 // @Summary      Ambil semua daftar pesanan (untuk Dapur & Kasir)
 // @Tags         Pesanan
+// @Security     BearerAuth
 // @Produce      json
 // @Param        status_pesanan  query     string  false  "Filter status dapur (pending / dimasak / selesai)"
 // @Param        status_bayar    query     string  false  "Filter status bayar (belum_bayar / lunas)"
@@ -39,8 +44,12 @@ func GetPesanan(db *gorm.DB) gin.HandlerFunc {
 			query = query.Where("status_bayar = ?", statusBayar)
 		}
 
-		if err := query.Order("id DESC").Find(&daftarPesanan).Error; err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal mengambil data pesanan"})
+		if err := query.Order("id DESC").Limit(100).Find(&daftarPesanan).Error; err != nil {
+			log.Printf("[DB Error] GetPesanan: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal mengambil data pesanan",
+			})
 			return
 		}
 
@@ -54,6 +63,7 @@ func GetPesanan(db *gorm.DB) gin.HandlerFunc {
 // GetPesananByID godoc
 // @Summary      Ambil detail satu pesanan / struk
 // @Tags         Pesanan
+// @Security     BearerAuth
 // @Produce      json
 // @Param        id   path      int  true  "ID Pesanan"
 // @Success      200  {object}  map[string]interface{}
@@ -63,17 +73,27 @@ func GetPesananByID(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		id, err := strconv.Atoi(ctx.Param("id"))
 		if err != nil || id <= 0 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "ID pesanan tidak valid"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "ID pesanan tidak valid",
+			})
 			return
 		}
 
 		var pesanan models.Pesanan
 		if err := db.Preload("Meja").Preload("Items.Menu").First(&pesanan, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				ctx.JSON(http.StatusNotFound, gin.H{"pesan": "Pesanan tidak ditemukan"})
+				ctx.JSON(http.StatusNotFound, gin.H{
+					"success": false,
+					"pesan":   "Pesanan tidak ditemukan",
+				})
 				return
 			}
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal mengambil detail pesanan"})
+			log.Printf("[DB Error] GetPesananByID: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal mengambil detail pesanan",
+			})
 			return
 		}
 
@@ -86,7 +106,7 @@ func GetPesananByID(db *gorm.DB) gin.HandlerFunc {
 
 // BuatPesanan godoc
 // @Summary      Buat pesanan baru
-// @Description  Memvalidasi meja kosong, menghitung total harga dari DB, dan mengubah status meja menjadi terisi
+// @Description  Memvalidasi meja kosong dengan row lock, menghitung total harga dari DB, dan mengubah status meja menjadi terisi
 // @Tags         Pesanan
 // @Accept       json
 // @Produce      json
@@ -98,7 +118,27 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		var input models.PesananInput
 		if err := ctx.ShouldBindJSON(&input); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "Input pesanan tidak valid: " + err.Error()})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Input pesanan tidak lengkap atau format tidak valid",
+			})
+			return
+		}
+
+		if len(input.Items) == 0 || len(input.Items) > 30 {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Jumlah jenis menu dalam satu pesanan harus antara 1 sampai 30 item",
+			})
+			return
+		}
+
+		namaPelanggan := strings.TrimSpace(input.NamaPelanggan)
+		if utf8.RuneCountInString(namaPelanggan) > 100 {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Nama pelanggan maksimal 100 karakter",
+			})
 			return
 		}
 
@@ -107,53 +147,86 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 			tipePesanan = "dine_in"
 		}
 		if tipePesanan != "dine_in" && tipePesanan != "takeaway" {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "Tipe pesanan harus dine_in atau takeaway"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Tipe pesanan harus dine_in atau takeaway",
+			})
 			return
 		}
 
+		jumlahPerMenu := make(map[uint]int)
+		urutanMenuID := make([]uint, 0, len(input.Items))
+		for _, item := range input.Items {
+			if item.MenuID == 0 || item.Jumlah <= 0 || item.Jumlah > 50 {
+				ctx.JSON(http.StatusBadRequest, gin.H{
+					"success": false,
+					"pesan":   "Jumlah setiap item pesanan harus antara 1 sampai 50 porsi",
+				})
+				return
+			}
+			if _, exists := jumlahPerMenu[item.MenuID]; !exists {
+				urutanMenuID = append(urutanMenuID, item.MenuID)
+			}
+			jumlahPerMenu[item.MenuID] += item.Jumlah
+			if jumlahPerMenu[item.MenuID] > 50 {
+				ctx.JSON(http.StatusBadRequest, gin.H{
+					"success": false,
+					"pesan":   "Total jumlah untuk satu jenis menu maksimal 50 porsi",
+				})
+				return
+			}
+		}
+
 		var pesananBaru models.Pesanan
+		var clientErr string
 
 		err := db.Transaction(func(tx *gorm.DB) error {
-			// 1. Cek ketersediaan meja untuk dine-in
 			var meja models.Meja
 			if tipePesanan == "dine_in" {
 				if input.MejaID == 0 {
-					return errors.New("meja wajib dipilih untuk pesanan dine-in")
+					clientErr = "Meja wajib dipilih untuk pesanan dine-in"
+					return errors.New(clientErr)
 				}
-				if err := tx.First(&meja, input.MejaID).Error; err != nil {
+
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&meja, input.MejaID).Error; err != nil {
 					if errors.Is(err, gorm.ErrRecordNotFound) {
-						return errors.New("meja tidak ditemukan")
+						clientErr = "Meja tidak ditemukan"
+						return errors.New(clientErr)
 					}
 					return err
 				}
 
 				if meja.Status != "kosong" {
-					return fmt.Errorf("meja %s sedang terisi", meja.NomorMeja)
+					clientErr = fmt.Sprintf("Meja %s sedang terisi", meja.NomorMeja)
+					return errors.New(clientErr)
 				}
 			}
 
 			var totalHarga float64
-			var detailItems []models.DetailPesanan
+			detailItems := make([]models.DetailPesanan, 0, len(urutanMenuID))
 
-			for _, item := range input.Items {
+			for _, menuID := range urutanMenuID {
+				jumlah := jumlahPerMenu[menuID]
 				var menu models.Menu
-				if err := tx.First(&menu, item.MenuID).Error; err != nil {
+				if err := tx.First(&menu, menuID).Error; err != nil {
 					if errors.Is(err, gorm.ErrRecordNotFound) {
-						return fmt.Errorf("menu dengan ID %d tidak ditemukan", item.MenuID)
+						clientErr = fmt.Sprintf("Menu dengan ID %d tidak ditemukan", menuID)
+						return errors.New(clientErr)
 					}
 					return err
 				}
 
 				if !menu.Tersedia {
-					return fmt.Errorf("menu '%s' sedang habis", menu.Nama)
+					clientErr = fmt.Sprintf("Menu '%s' sedang habis", menu.Nama)
+					return errors.New(clientErr)
 				}
 
-				subtotal := menu.Harga * float64(item.Jumlah)
+				subtotal := menu.Harga * float64(jumlah)
 				totalHarga += subtotal
 
 				detailItems = append(detailItems, models.DetailPesanan{
 					MenuID:      menu.ID,
-					Jumlah:      item.Jumlah,
+					Jumlah:      jumlah,
 					HargaSatuan: menu.Harga,
 					Subtotal:    subtotal,
 				})
@@ -161,7 +234,7 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 
 			pesananBaru = models.Pesanan{
 				TipePesanan:   tipePesanan,
-				NamaPelanggan: strings.TrimSpace(input.NamaPelanggan),
+				NamaPelanggan: namaPelanggan,
 				TotalHarga:    totalHarga,
 				StatusPesanan: "pending",
 				StatusBayar:   "belum_bayar",
@@ -191,15 +264,27 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 		})
 
 		if err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": err.Error()})
+			if clientErr != "" {
+				ctx.JSON(http.StatusBadRequest, gin.H{
+					"success": false,
+					"pesan":   clientErr,
+				})
+				return
+			}
+			log.Printf("[DB Error] BuatPesanan transaction: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memproses pesanan, silakan coba lagi",
+			})
 			return
 		}
 
 		db.Preload("Meja").Preload("Items.Menu").First(&pesananBaru, pesananBaru.ID)
 
 		ctx.JSON(http.StatusCreated, gin.H{
-			"pesan": "Pesanan berhasil dibuat",
-			"data":  pesananBaru,
+			"success": true,
+			"pesan":   "Pesanan berhasil dibuat",
+			"data":    pesananBaru,
 		})
 	}
 }
@@ -208,6 +293,7 @@ func BuatPesanan(db *gorm.DB) gin.HandlerFunc {
 // @Summary      Update status masak dapur
 // @Description  Mengubah status pesanan menjadi dimasak atau selesai
 // @Tags         Dapur
+// @Security     BearerAuth
 // @Accept       json
 // @Produce      json
 // @Param        id      path      int                       true  "ID Pesanan"
@@ -219,34 +305,62 @@ func UpdateStatusPesanan(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		id, err := strconv.Atoi(ctx.Param("id"))
 		if err != nil || id <= 0 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "ID pesanan tidak valid"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "ID pesanan tidak valid",
+			})
 			return
 		}
 
 		var input models.UpdateStatusInput
 		if err := ctx.ShouldBindJSON(&input); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "Status harus diisi 'dimasak' atau 'selesai'"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Status harus diisi 'dimasak' atau 'selesai'",
+			})
+			return
+		}
+
+		statusBaru := strings.ToLower(strings.TrimSpace(input.StatusPesanan))
+		if statusBaru != "pending" && statusBaru != "dimasak" && statusBaru != "selesai" {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Status tidak valid, pilih 'pending', 'dimasak', atau 'selesai'",
+			})
 			return
 		}
 
 		var pesanan models.Pesanan
 		if err := db.First(&pesanan, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				ctx.JSON(http.StatusNotFound, gin.H{"pesan": "Pesanan tidak ditemukan"})
+				ctx.JSON(http.StatusNotFound, gin.H{
+					"success": false,
+					"pesan":   "Pesanan tidak ditemukan",
+				})
 				return
 			}
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal mencari pesanan"})
+			log.Printf("[DB Error] UpdateStatusPesanan find: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal mencari pesanan",
+			})
 			return
 		}
 
-		if err := db.Model(&pesanan).Update("status_pesanan", input.StatusPesanan).Error; err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal memperbarui status dapur"})
+		if err := db.Model(&pesanan).Update("status_pesanan", statusBaru).Error; err != nil {
+			log.Printf("[DB Error] UpdateStatusPesanan update: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memperbarui status dapur",
+			})
 			return
 		}
 
+		pesanan.StatusPesanan = statusBaru
 		ctx.JSON(http.StatusOK, gin.H{
-			"pesan": "Status pesanan diperbarui menjadi " + input.StatusPesanan,
-			"data":  pesanan,
+			"success": true,
+			"pesan":   "Status pesanan diperbarui menjadi " + statusBaru,
+			"data":    pesanan,
 		})
 	}
 }
@@ -255,6 +369,7 @@ func UpdateStatusPesanan(db *gorm.DB) gin.HandlerFunc {
 // @Summary      Pelunasan pembayaran pesanan
 // @Description  Mengubah status bayar menjadi lunas dan mengembalikan status meja menjadi kosong
 // @Tags         Pembayaran
+// @Security     BearerAuth
 // @Produce      json
 // @Param        id   path      int  true  "ID Pesanan"
 // @Success      200  {object}  map[string]interface{}
@@ -264,22 +379,28 @@ func BayarPesanan(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		id, err := strconv.Atoi(ctx.Param("id"))
 		if err != nil || id <= 0 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "ID pesanan tidak valid"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "ID pesanan tidak valid",
+			})
 			return
 		}
 
 		var pesanan models.Pesanan
+		var clientErr string
 
 		err = db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.First(&pesanan, id).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&pesanan, id).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return errors.New("pesanan tidak ditemukan")
+					clientErr = "Pesanan tidak ditemukan"
+					return errors.New(clientErr)
 				}
 				return err
 			}
 
 			if pesanan.StatusBayar == "lunas" {
-				return errors.New("pesanan ini sudah dibayar sebelumnya")
+				clientErr = "Pesanan ini sudah dibayar sebelumnya"
+				return errors.New(clientErr)
 			}
 
 			if err := tx.Model(&pesanan).Updates(map[string]interface{}{
@@ -299,7 +420,18 @@ func BayarPesanan(db *gorm.DB) gin.HandlerFunc {
 		})
 
 		if err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": err.Error()})
+			if clientErr != "" {
+				ctx.JSON(http.StatusBadRequest, gin.H{
+					"success": false,
+					"pesan":   clientErr,
+				})
+				return
+			}
+			log.Printf("[DB Error] BayarPesanan transaction: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memproses pembayaran",
+			})
 			return
 		}
 
@@ -311,8 +443,9 @@ func BayarPesanan(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		ctx.JSON(http.StatusOK, gin.H{
-			"pesan": pesan,
-			"data":  pesanan,
+			"success": true,
+			"pesan":   pesan,
+			"data":    pesanan,
 		})
 	}
 }
@@ -329,25 +462,52 @@ func GenerateQRMeja(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		id, err := strconv.Atoi(ctx.Param("id"))
 		if err != nil || id <= 0 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "ID tidak valid"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "ID tidak valid",
+			})
 			return
 		}
 
 		var meja models.Meja
 		if err := db.First(&meja, id).Error; err != nil {
-			ctx.JSON(http.StatusNotFound, gin.H{"pesan": "Nomor meja tidak ditemukan"})
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				ctx.JSON(http.StatusNotFound, gin.H{
+					"success": false,
+					"pesan":   "Nomor meja tidak ditemukan",
+				})
+				return
+			}
+			log.Printf("[DB Error] GenerateQRMeja: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memuat data meja",
+			})
 			return
 		}
 
-		URL_Frontend := os.Getenv("URL_FRONTEND")
-		if URL_Frontend == "" {
-			URL_Frontend = "http://localhost:5173"
+		frontendURL := os.Getenv("FRONTEND_URL")
+		if frontendURL == "" {
+			frontendURL = os.Getenv("URL_FRONTEND")
 		}
-		qrContent := fmt.Sprintf("%s/order?meja_id=%d&nomor_meja=%s", URL_Frontend, meja.ID, meja.NomorMeja)
+		if frontendURL == "" {
+			if os.Getenv("VERCEL") == "1" {
+				frontendURL = "https://smartresto-ai.vercel.app"
+			} else {
+				frontendURL = "http://localhost:5173"
+			}
+		}
+		frontendURL = strings.TrimRight(frontendURL, "/")
+
+		qrContent := fmt.Sprintf("%s/order?meja_id=%d&nomor_meja=%s", frontendURL, meja.ID, url.QueryEscape(meja.NomorMeja))
 
 		pngBytes, err := qrcode.Encode(qrContent, qrcode.Medium, 256)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal membuat qr code"})
+			log.Printf("[QR Error] GenerateQRMeja: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal membuat QR code",
+			})
 			return
 		}
 
@@ -367,19 +527,37 @@ func GenerateQRPesanan(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		id, err := strconv.Atoi(ctx.Param("id"))
 		if err != nil || id <= 0 {
-			ctx.JSON(http.StatusBadRequest, gin.H{"pesan": "ID pesanan tidak valid"})
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "ID pesanan tidak valid",
+			})
 			return
 		}
 
 		var pesanan models.Pesanan
 		if err := db.First(&pesanan, id).Error; err != nil {
-			ctx.JSON(http.StatusNotFound, gin.H{"pesan": "Pesanan tidak ditemukan"})
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				ctx.JSON(http.StatusNotFound, gin.H{
+					"success": false,
+					"pesan":   "Pesanan tidak ditemukan",
+				})
+				return
+			}
+			log.Printf("[DB Error] GenerateQRPesanan: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal memuat data pesanan",
+			})
 			return
 		}
 
 		pngBytes, err := qrcode.Encode(pesanan.KodePesanan, qrcode.Medium, 256)
 		if err != nil {
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal membuat qr code pesanan"})
+			log.Printf("[QR Error] GenerateQRPesanan: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal membuat QR code pesanan",
+			})
 			return
 		}
 
@@ -397,14 +575,28 @@ func GenerateQRPesanan(db *gorm.DB) gin.HandlerFunc {
 func TrackPesanan(db *gorm.DB) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		kode := strings.ToUpper(strings.TrimSpace(ctx.Param("kode")))
+		if len(kode) < 5 || len(kode) > 40 {
+			ctx.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"pesan":   "Format kode pesanan tidak valid",
+			})
+			return
+		}
 
 		var pesanan models.Pesanan
 		if err := db.Preload("Meja").Preload("Items.Menu").Where("kode_pesanan = ?", kode).First(&pesanan).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				ctx.JSON(http.StatusNotFound, gin.H{"pesan": "Nomor pesanan tidak ditemukan"})
+				ctx.JSON(http.StatusNotFound, gin.H{
+					"success": false,
+					"pesan":   "Nomor pesanan tidak ditemukan",
+				})
 				return
 			}
-			ctx.JSON(http.StatusInternalServerError, gin.H{"pesan": "Gagal mencari pesanan"})
+			log.Printf("[DB Error] TrackPesanan: %v", err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{
+				"success": false,
+				"pesan":   "Gagal mencari pesanan",
+			})
 			return
 		}
 
