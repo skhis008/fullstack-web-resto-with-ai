@@ -4,18 +4,67 @@ import (
 	"backend-gin/controllers"
 	_ "backend-gin/docs"
 	"backend-gin/middleware"
+	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"golang.org/x/time/rate"
 	"gorm.io/gorm"
 )
 
+type ipVisitor struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+func rateLimitMiddleware(rps rate.Limit, burst int) gin.HandlerFunc {
+	var mu sync.Mutex
+	visitors := make(map[string]*ipVisitor)
+
+	return func(c *gin.Context) {
+		ip := c.ClientIP()
+
+		mu.Lock()
+		if len(visitors) > 1000 {
+			for k, v := range visitors {
+				if time.Since(v.lastSeen) > 5*time.Minute {
+					delete(visitors, k)
+				}
+			}
+		}
+
+		v, exists := visitors[ip]
+		if !exists {
+			v = &ipVisitor{limiter: rate.NewLimiter(rps, burst)}
+			visitors[ip] = v
+		}
+		v.lastSeen = time.Now()
+		mu.Unlock()
+
+		if !v.limiter.Allow() {
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"message": "Terlalu banyak permintaan. Silakan coba beberapa saat lagi.",
+			})
+			return
+		}
+		c.Next()
+	}
+}
+
 func SetupRouter(db *gorm.DB) *gin.Engine {
-	r := gin.Default()
+	if os.Getenv("VERCEL") == "1" || os.Getenv("GIN_MODE") == "release" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
 
 	r.Use(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api") {
@@ -30,16 +79,27 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 		c.Next()
 	})
 
-	allowedOrigins := []string{"http://localhost:5173", "http://localhost:3000"}
+	r.Use(func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("X-XSS-Protection", "1; mode=block")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
+		c.Next()
+	})
+
+	allowedOrigins := []string{
+		"http://localhost:5173",
+		"http://localhost:3000",
+		"https://smartresto-ai.vercel.app",
+	}
 	if frontendURL := os.Getenv("FRONTEND_URL"); frontendURL != "" {
 		allowedOrigins = append(allowedOrigins, frontendURL)
 	}
 
 	r.Use(cors.New(cors.Config{
 		AllowOriginFunc: func(origin string) bool {
-			if strings.HasSuffix(origin, ".vercel.app") {
-				return true
-			}
 			for _, allowed := range allowedOrigins {
 				if origin == allowed {
 					return true
@@ -53,11 +113,32 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 		AllowCredentials: true,
 	}))
 
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	r.Use(rateLimitMiddleware(rate.Limit(1), 20))
+
+	strictLimit := rateLimitMiddleware(rate.Every(6*time.Second), 5)
+
+	r.GET("/health", func(c *gin.Context) {
+		sqlDB, err := db.DB()
+		if err != nil || sqlDB.Ping() != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":   "unhealthy",
+				"database": "disconnected",
+			})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"status":   "healthy",
+			"database": "connected",
+		})
+	})
+
+	if gin.Mode() != gin.ReleaseMode {
+		r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	}
 
 	auth := r.Group("/auth")
 	{
-		auth.POST("/login", controllers.Login(db))
+		auth.POST("/login", strictLimit, controllers.Login(db))
 	}
 
 	r.GET("/menu", controllers.GetMenu(db))
@@ -68,6 +149,7 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 	r.GET("/pesanan/track/:kode", controllers.TrackPesanan(db))
 
 	ai := r.Group("/ai")
+	ai.Use(strictLimit)
 	{
 		ai.POST("/rekomendasi", controllers.RekomendasiMenuAI(db))
 		ai.POST("/upsell", controllers.UpsellMenuAI(db))
