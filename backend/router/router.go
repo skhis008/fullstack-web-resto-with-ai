@@ -57,7 +57,6 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 
 	auth := r.Group("/auth")
 	{
-		auth.POST("/register", controllers.Register(db))
 		auth.POST("/login", controllers.Login(db))
 	}
 
@@ -77,6 +76,7 @@ func SetupRouter(db *gorm.DB) *gin.Engine {
 	protected := r.Group("/")
 	protected.Use(middleware.AuthMiddleware())
 	{
+		protected.POST("/auth/register", controllers.Register(db))
 		protected.POST("/menu", controllers.TambahMenu(db))
 		protected.PUT("/menu/:id", controllers.UbahMenu(db))
 		protected.DELETE("/menu/:id", controllers.HapusMenu(db))
