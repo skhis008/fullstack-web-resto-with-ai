@@ -29,6 +29,16 @@ const kategoriOptions = [
   { value: 'paket', label: 'Paket Hemat' },
 ]
 const menuForm = reactive({ nama: '', kategori: 'makanan', harga: 0, tersedia: true })
+const hargaDisplay = computed({
+  get: () => {
+    if (!menuForm.harga) return ''
+    return new Intl.NumberFormat('id-ID').format(menuForm.harga)
+  },
+  set: (val: string) => {
+    const angkaBersih = Number(val.replace(/\D/g, ''))
+    menuForm.harga = Number.isNaN(angkaBersih) ? 0 : angkaBersih
+  },
+})
 const menuLoading = ref(false)
 const editingMenuId = ref<number | null>(null)
 const aiLoading = ref(false)
@@ -148,6 +158,10 @@ const resetMenuForm = () => {
 }
 
 const submitMenu = async () => {
+  if (menuForm.harga <= 0) {
+    noticeErr.value = 'Harga menu harus lebih dari Rp 0.'
+    return
+  }
   menuLoading.value = true
   notice.value = ''
   noticeErr.value = ''
@@ -509,7 +523,19 @@ const ringkasan = computed(() => {
                   </div>
                   <div>
                     <label class="block text-[13px] font-medium text-ink mb-2">Harga (Rp)</label>
-                    <input v-model.number="menuForm.harga" required type="number" min="1" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8" placeholder="25000" />
+                    <div class="relative">
+                      <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[14px] font-medium text-muted">
+                        Rp
+                      </span>
+                      <input
+                        v-model="hargaDisplay"
+                        required
+                        type="text"
+                        inputmode="numeric"
+                        class="w-full pl-11 pr-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8 tabular-nums"
+                        placeholder="25.000"
+                      />
+                    </div>
                   </div>
                 </div>
                 <label class="flex items-center gap-3 text-[14px] text-ink py-1">
