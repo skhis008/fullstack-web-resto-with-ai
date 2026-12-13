@@ -22,7 +22,13 @@ const filterBayar = ref('')
 
 // Menu
 const menus = ref<any[]>([])
-const menuForm = reactive({ nama: '', kategori: '', harga: 0, tersedia: true })
+const kategoriOptions = [
+  { value: 'makanan', label: 'Makanan' },
+  { value: 'minuman', label: 'Minuman' },
+  { value: 'cemilan', label: 'Cemilan / Dessert' },
+  { value: 'paket', label: 'Paket Hemat' },
+]
+const menuForm = reactive({ nama: '', kategori: 'makanan', harga: 0, tersedia: true })
 const menuLoading = ref(false)
 const editingMenuId = ref<number | null>(null)
 const aiLoading = ref(false)
@@ -135,7 +141,7 @@ const bayar = async (p: Pesanan) => {
 
 const resetMenuForm = () => {
   menuForm.nama = ''
-  menuForm.kategori = ''
+  menuForm.kategori = 'makanan'
   menuForm.harga = 0
   menuForm.tersedia = true
   editingMenuId.value = null
@@ -170,7 +176,8 @@ const submitMenu = async () => {
 const editMenu = (m: any) => {
   editingMenuId.value = m.id
   menuForm.nama = m.nama
-  menuForm.kategori = m.kategori
+  const normalizedKategori = (m.kategori || 'makanan').toLowerCase()
+  menuForm.kategori = kategoriOptions.some(opt => opt.value === normalizedKategori) ? normalizedKategori : 'makanan'
   menuForm.harga = m.harga
   menuForm.tersedia = !!m.tersedia
   tab.value = 'menu'
@@ -490,7 +497,15 @@ const ringkasan = computed(() => {
                 <div class="grid grid-cols-2 gap-4">
                   <div>
                     <label class="block text-[13px] font-medium text-ink mb-2">Kategori</label>
-                    <input v-model="menuForm.kategori" required type="text" class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8" placeholder="makanan" />
+                    <select
+                      v-model="menuForm.kategori"
+                      required
+                      class="w-full px-4 py-3 text-[14px] bg-surface border border-line rounded-sm focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/8 text-ink"
+                    >
+                      <option v-for="opt in kategoriOptions" :key="opt.value" :value="opt.value">
+                        {{ opt.label }}
+                      </option>
+                    </select>
                   </div>
                   <div>
                     <label class="block text-[13px] font-medium text-ink mb-2">Harga (Rp)</label>
